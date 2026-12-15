@@ -55,8 +55,10 @@ ok "exit 3 when nothing can be read"
 for mode in block pilot; do
   bin/make-pppc-profile --app /System/Applications/Calculator.app --mode "$mode" --org "Test & Co" > "$TMP/$mode.mobileconfig"
   plutil -lint "$TMP/$mode.mobileconfig" >/dev/null || fail "$mode profile is not a valid plist"
-  plutil -extract PayloadContent.0.Services.ScreenCapture.0.Identifier raw "$TMP/$mode.mobileconfig" | grep -qx com.apple.calculator || fail "$mode identifier"
-  plutil -extract PayloadContent.0.Services.ScreenCapture.0.CodeRequirement raw "$TMP/$mode.mobileconfig" | grep -q 'identifier "com.apple.calculator"' || fail "$mode code requirement"
+  id=$(plutil -extract PayloadContent.0.Services.ScreenCapture.0.Identifier raw "$TMP/$mode.mobileconfig")
+  [[ $id == com.apple.calculator ]] || fail "$mode identifier: $id"
+  req=$(plutil -extract PayloadContent.0.Services.ScreenCapture.0.CodeRequirement raw "$TMP/$mode.mobileconfig")
+  [[ $req == *'identifier "com.apple.calculator"'* ]] || fail "$mode code requirement: $req"
 done
 [[ $(plutil -extract PayloadContent.0.Services.Accessibility.0.Allowed raw "$TMP/block.mobileconfig") == false ]] || fail "block must deny Accessibility"
 [[ $(plutil -extract PayloadContent.0.Services.ScreenCapture.0.Authorization raw "$TMP/pilot.mobileconfig") == AllowStandardUserToSetSystemService ]] || fail "pilot screen capture"
