@@ -1,0 +1,161 @@
+#!/bin/bash
+# mac-agent-check: read-only inventory of which apps on this Mac can see the
+# screen (Screen Recording), click and type (Accessibility), listen to the
+# keyboard (Input Monitoring) or use the microphone. These are the permissions
+# a desktop agent such as ChatGPT's Skydive asks for.
+#
+# It only reads. Databases are opened with sqlite3 -readonly; nothing is
+# written, reset or approved. It does not need the network.
+#
+#   mac-agent-check                 # table
+#   mac-agent-check --json          # one JSON object per line
+#   mac-agent-check --watch com.openai,com.anthropic
+#
+# The system privacy database is protected by macOS. Run it from a terminal
+# that has Full Disk Access, or as root from your MDM. Without access it says
+# so and reads what it can (the MDM overrides file and the per-user database).
+#
+# Exit codes: 0 ok, 2 bad arguments, 3 nothing could be read.
+set -euo pipefail
+
+SYSTEM_DB="/Library/Application Support/com.apple.TCC/TCC.db"
+USER_DB="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+MDM_OVERRIDES="/Library/Application Support/com.apple.TCC/MDMOverrides.plist"
+WATCH="com.openai"
+FORMAT=table
+
+usage() {
+  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --json) FORMAT=json ;;
+    --watch) WATCH=${2:?--watch needs a value}; shift ;;
+    --system-db) SYSTEM_DB=${2:?}; shift ;;
+    --user-db) USER_DB=${2:?}; shift ;;
+    --mdm-overrides) MDM_OVERRIDES=${2:?}; shift ;;
+    -h | --help) usage; exit 0 ;;
+    *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+# Services that matter for a desktop agent, and their names in System Settings.
+service_name() {
+  case $1 in
+    kTCCServiceScreenCapture) echo "Screen Recording" ;;
+    kTCCServiceAccessibility) echo "Accessibility" ;;
+    kTCCServiceListenEvent) echo "Input Monitoring" ;;
+    kTCCServicePostEvent) echo "Synthetic input" ;;
+    kTCCServiceMicrophone) echo "Microphone" ;;
+    *) echo "$1" ;;
+  esac
+}
+SERVICES="'kTCCServiceScreenCapture','kTCCServiceAccessibility','kTCCServiceListenEvent','kTCCServicePostEvent','kTCCServiceMicrophone'"
+
+auth_name() {
+  case $1 in
+    0) echo "denied" ;;
+    1) echo "unknown" ;;
+    2) echo "allowed" ;;
+    3) echo "limited" ;;
+    *) echo "value-$1" ;;
+  esac
+}
+
+is_watched() {
+  local client=$1 w
+  IFS=',' read -ra ws <<<"$WATCH"
+  for w in "${ws[@]}"; do
+    [[ -n $w && $client == "$w"* ]] && return 0
+  done
+  return 1
+}
+
+json_escape() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  printf '%s' "$s"
+}
+
+ROWS=()
+NOTES=()
+READ_ANY=0
+
+read_db() { # read_db SCOPE PATH
+  local scope=$1 db=$2 out
+  if [[ ! -e $db ]]; then
+    NOTES+=("$scope database not found or its folder is not readable: $db")
+    return
+  fi
+  if ! out=$(sqlite3 -readonly -separator $'\t' "file:$db?mode=ro" \
+    "SELECT service, client, client_type, auth_value, IFNULL(last_modified,0) FROM access WHERE service IN ($SERVICES) ORDER BY service, client;" 2>&1); then
+    if [[ $out == *"authorization denied"* || $out == *"unable to open"* || $out == *"not authorized"* ]]; then
+      NOTES+=("$scope database not readable: give this terminal Full Disk Access, or run as root from your MDM")
+    else
+      NOTES+=("$scope database could not be read: ${out%%$'\n'*}")
+    fi
+    return
+  fi
+  READ_ANY=1
+  local service client ctype auth modified
+  while IFS=$'\t' read -r service client ctype auth modified; do
+    [[ -z $service ]] && continue
+    ROWS+=("$scope"$'\t'"$service"$'\t'"$client"$'\t'"$ctype"$'\t'"$auth"$'\t'"$modified")
+  done <<<"$out"
+}
+
+read_db system "$SYSTEM_DB"
+read_db user "$USER_DB"
+
+MDM_NOTE=""
+if [[ -r $MDM_OVERRIDES ]]; then
+  READ_ANY=1
+  if mdm=$(plutil -convert json -o - "$MDM_OVERRIDES" 2>/dev/null) && [[ $mdm != "{}" ]]; then
+    MDM_NOTE="MDM privacy overrides present (PPPC profiles installed): $MDM_OVERRIDES"
+  else
+    MDM_NOTE="No MDM privacy overrides found"
+  fi
+elif [[ -e $MDM_OVERRIDES ]]; then
+  MDM_NOTE="MDM overrides file exists but is not readable without Full Disk Access"
+else
+  MDM_NOTE="No MDM privacy overrides file (no PPPC profile installed)"
+fi
+
+fmt_time() {
+  if [[ $1 =~ ^[0-9]+$ && $1 -gt 0 ]]; then
+    date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ
+  else
+    echo "-"
+  fi
+}
+
+if [[ $FORMAT == json ]]; then
+  for r in "${ROWS[@]+"${ROWS[@]}"}"; do
+    IFS=$'\t' read -r scope service client ctype auth modified <<<"$r"
+    watched=false
+    is_watched "$client" && watched=true
+    printf '{"scope":"%s","service":"%s","permission":"%s","client":"%s","client_type":"%s","auth":"%s","last_modified":"%s","watched":%s}\n' \
+      "$scope" "$service" "$(service_name "$service")" "$(json_escape "$client")" \
+      "$([[ $ctype == 1 ]] && echo path || echo bundle_id)" "$(auth_name "$auth")" "$(fmt_time "$modified")" "$watched"
+  done
+  for n in "${NOTES[@]+"${NOTES[@]}"}" "$MDM_NOTE"; do
+    printf '{"note":"%s"}\n' "$(json_escape "$n")"
+  done
+else
+  printf '%-7s %-18s %-8s %-20s %s\n' SCOPE PERMISSION AUTH MODIFIED APP
+  for r in "${ROWS[@]+"${ROWS[@]}"}"; do
+    IFS=$'\t' read -r scope service client ctype auth modified <<<"$r"
+    mark=""
+    is_watched "$client" && mark="   <-- watched"
+    printf '%-7s %-18s %-8s %-20s %s%s\n' "$scope" "$(service_name "$service")" "$(auth_name "$auth")" "$(fmt_time "$modified")" "$client" "$mark"
+  done
+  echo
+  for n in "${NOTES[@]+"${NOTES[@]}"}" "$MDM_NOTE"; do
+    echo "note: $n"
+  done
+fi
+
+[[ $READ_ANY == 1 ]] || exit 3

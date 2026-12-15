@@ -1,0 +1,122 @@
+#!/bin/bash
+# make-pppc-profile: write a Privacy Preferences Policy Control (PPPC)
+# configuration profile for one app, taking its bundle ID and code requirement
+# from the app installed on this Mac (never from a blog).
+#
+#   make-pppc-profile --app "/Applications/ChatGPT.app" --mode block > chatgpt-block.mobileconfig
+#   make-pppc-profile --app "/path/to/Helper.app" --mode pilot --org "Example Corp"
+#
+# Modes:
+#   block  Deny Screen Recording, Accessibility, Input Monitoring and
+#          Microphone for the app. For groups that handle patient, payroll,
+#          treasury or regulated client data.
+#   pilot  For the pilot group only: let standard (non-admin) users approve
+#          Screen Recording for this app themselves
+#          (AllowStandardUserToSetSystemService). Accessibility is left to the
+#          normal approval, which needs an administrator on the Mac, so IT
+#          decides who gets click-and-type. Apple documents no way for a
+#          profile to grant Screen Recording outright.
+#
+# It writes the profile to stdout and does not install anything. Upload it to
+# your MDM, test it on one Mac, then scope it to the group. A desktop agent may
+# run from a helper app with its own bundle ID: check System Settings >
+# Privacy & Security (or mac-agent-check) for the exact entry and target that.
+set -euo pipefail
+
+APP=""
+MODE=""
+ORG="Example Organization"
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --app) APP=${2:?}; shift ;;
+    --mode) MODE=${2:?}; shift ;;
+    --org) ORG=${2:?}; shift ;;
+    -h | --help) usage; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+[[ -n $APP && -d $APP ]] || { echo "--app must be an installed .app bundle" >&2; exit 2; }
+[[ $MODE == block || $MODE == pilot ]] || { echo "--mode must be block or pilot" >&2; exit 2; }
+
+BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist" 2>/dev/null) ||
+  { echo "cannot read CFBundleIdentifier from $APP" >&2; exit 1; }
+# codesign prints "designated => <requirement>"; keep the requirement.
+REQ=$(codesign --display -r - "$APP" 2>/dev/null | sed -n 's/^designated => //p')
+[[ -n $REQ ]] || { echo "cannot read the code requirement of $APP (is it signed?)" >&2; exit 1; }
+
+xml() {
+  local s=$1
+  s=${s//&/&amp;}
+  s=${s//</&lt;}
+  s=${s//>/&gt;}
+  s=${s//\"/&quot;}
+  printf '%s' "$s"
+}
+
+entry() { # entry SERVICE ALLOWED|AUTHVALUE
+  cat <<EOF
+          <key>$1</key>
+          <array>
+            <dict>
+              <key>Identifier</key><string>$(xml "$BUNDLE_ID")</string>
+              <key>IdentifierType</key><string>bundleID</string>
+              <key>CodeRequirement</key><string>$(xml "$REQ")</string>
+              <key>StaticCode</key><false/>
+              <key>Comment</key><string>$(xml "$MODE: made by make-pppc-profile")</string>
+EOF
+  if [[ $2 == deny ]]; then
+    echo "              <key>Allowed</key><false/>"
+  else
+    echo "              <key>Authorization</key><string>$2</string>"
+  fi
+  cat <<EOF
+            </dict>
+          </array>
+EOF
+}
+
+P_UUID=$(uuidgen)
+C_UUID=$(uuidgen)
+SAFE_ID=$(printf '%s' "$BUNDLE_ID" | tr -c 'A-Za-z0-9.-' '-')
+
+cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadDisplayName</key><string>$(xml "Desktop agent ($MODE): $BUNDLE_ID")</string>
+  <key>PayloadDescription</key><string>$(xml "Privacy permissions for $BUNDLE_ID. Mode: $MODE. Generated from the installed app; test on one Mac before deploying.")</string>
+  <key>PayloadIdentifier</key><string>com.example.pppc.$SAFE_ID.$MODE</string>
+  <key>PayloadOrganization</key><string>$(xml "$ORG")</string>
+  <key>PayloadScope</key><string>System</string>
+  <key>PayloadType</key><string>Configuration</string>
+  <key>PayloadUUID</key><string>$P_UUID</string>
+  <key>PayloadVersion</key><integer>1</integer>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key><string>com.apple.TCC.configuration-profile-policy</string>
+      <key>PayloadIdentifier</key><string>com.example.pppc.$SAFE_ID.$MODE.tcc</string>
+      <key>PayloadUUID</key><string>$C_UUID</string>
+      <key>PayloadVersion</key><integer>1</integer>
+      <key>Services</key>
+      <dict>
+EOF
+if [[ $MODE == block ]]; then
+  entry ScreenCapture deny
+  entry Accessibility deny
+  entry ListenEvent deny
+  entry Microphone deny
+else
+  entry ScreenCapture AllowStandardUserToSetSystemService
+fi
+cat <<EOF
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>
+EOF

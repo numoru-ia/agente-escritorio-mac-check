@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  EXAMPLE ONLY. Do not deploy as is.
+  Replace REPLACE_WITH_BUNDLE_ID and REPLACE_WITH_CODE_REQUIREMENT with the
+  values of the app installed on your Macs, or generate the whole profile with:
+    bin/make-pppc-profile --app "/Applications/<App>.app" --mode block
+  The values come from:
+    /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "/Applications/<App>.app/Contents/Info.plist"
+    codesign --display -r - "/Applications/<App>.app"     (the text after "designated =>")
+  Replace both PayloadUUID values with new ones (uuidgen).
+-->
+<plist version="1.0">
+<dict>
+  <key>PayloadDisplayName</key><string>Desktop agent (block): example</string>
+  <key>PayloadDescription</key><string>Denies Screen Recording, Accessibility, Input Monitoring and Microphone to one app. Example; test on one Mac before deploying.</string>
+  <key>PayloadIdentifier</key><string>com.example.pppc.desktop-agent.block</string>
+  <key>PayloadOrganization</key><string>Example Organization</string>
+  <key>PayloadScope</key><string>System</string>
+  <key>PayloadType</key><string>Configuration</string>
+  <key>PayloadUUID</key><string>00000000-0000-4000-8000-000000000001</string>
+  <key>PayloadVersion</key><integer>1</integer>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key><string>com.apple.TCC.configuration-profile-policy</string>
+      <key>PayloadIdentifier</key><string>com.example.pppc.desktop-agent.block.tcc</string>
+      <key>PayloadUUID</key><string>00000000-0000-4000-8000-000000000002</string>
+      <key>PayloadVersion</key><integer>1</integer>
+      <key>Services</key>
+      <dict>
+        <key>ScreenCapture</key>
+        <array><dict>
+          <key>Identifier</key><string>REPLACE_WITH_BUNDLE_ID</string>
+          <key>IdentifierType</key><string>bundleID</string>
+          <key>CodeRequirement</key><string>REPLACE_WITH_CODE_REQUIREMENT</string>
+          <key>StaticCode</key><false/>
+          <key>Allowed</key><false/>
+        </dict></array>
+        <key>Accessibility</key>
+        <array><dict>
+          <key>Identifier</key><string>REPLACE_WITH_BUNDLE_ID</string>
+          <key>IdentifierType</key><string>bundleID</string>
+          <key>CodeRequirement</key><string>REPLACE_WITH_CODE_REQUIREMENT</string>
+          <key>StaticCode</key><false/>
+          <key>Allowed</key><false/>
+        </dict></array>
+        <key>ListenEvent</key>
+        <array><dict>
+          <key>Identifier</key><string>REPLACE_WITH_BUNDLE_ID</string>
+          <key>IdentifierType</key><string>bundleID</string>
+          <key>CodeRequirement</key><string>REPLACE_WITH_CODE_REQUIREMENT</string>
+          <key>StaticCode</key><false/>
+          <key>Allowed</key><false/>
+        </dict></array>
+        <key>Microphone</key>
+        <array><dict>
+          <key>Identifier</key><string>REPLACE_WITH_BUNDLE_ID</string>
+          <key>IdentifierType</key><string>bundleID</string>
+          <key>CodeRequirement</key><string>REPLACE_WITH_CODE_REQUIREMENT</string>
+          <key>StaticCode</key><false/>
+          <key>Allowed</key><false/>
+        </dict></array>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>

@@ -1,0 +1,26 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [macos-14, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: |
+          command -v shellcheck >/dev/null || brew install shellcheck
+          shellcheck bin/mac-agent-check bin/make-pppc-profile test/run.sh
+      - name: tests (fixture databases, profiles from Calculator.app)
+        run: ./test/run.sh
+      - name: run on the runner (read-only; may lack Full Disk Access)
+        run: ./bin/mac-agent-check || test $? -eq 3
